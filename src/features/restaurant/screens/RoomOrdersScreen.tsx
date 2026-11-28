@@ -171,8 +171,8 @@ export const RoomOrdersScreen: React.FC = () => {
       header: 'Items Summary',
       cell: ({ row }) => {
         const items = row.original.items || [];
-        const count = items.reduce((acc, i) => acc + i.quantity, 0);
-        const preview = items.map((i) => `${i.quantity}x ${i.itemName}`).join(', ');
+        const count = items.reduce((acc: number, i: any) => acc + i.quantity, 0);
+        const preview = items.map((i: any) => `${i.quantity}x ${i.itemName}`).join(', ');
         return (
           <div className="text-xs truncate max-w-xs text-surface-600 dark:text-surface-400">
             <span className="font-medium text-surface-900 dark:text-surface-100 mr-1">
@@ -472,7 +472,7 @@ export const RoomOrdersScreen: React.FC = () => {
                 Order Items ({selectedOrder.items?.length || 0})
               </h4>
               <div className="border border-surface-200 dark:border-surface-800 rounded-xl overflow-hidden divide-y divide-surface-100 dark:divide-surface-800">
-                {selectedOrder.items?.map((item) => (
+                {selectedOrder.items?.map((item: any) => (
                   <div key={item.id} className="p-3 flex justify-between items-start text-xs">
                     <div>
                       <div className="font-semibold text-surface-900 dark:text-white flex items-center space-x-1.5">

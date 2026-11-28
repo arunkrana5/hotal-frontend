@@ -5,6 +5,8 @@ import {
   QrValidationResultDto,
   GuestSessionDto,
   MenuItemDto,
+  VariantGroup,
+  AddOnOption,
   GuestPlaceOrderRequest,
   GuestCreateServiceRequest,
 } from '@/services/guestOrderApi';
@@ -32,12 +34,25 @@ import {
   ShieldCheck,
   Send,
   ArrowRight,
+  Check,
+  Info,
 } from 'lucide-react';
 
+interface SelectedCustomization {
+  selectedVariants: Record<string, string>; // variant group name -> option name
+  selectedAddOns: string[]; // array of add-on names
+  optionsPrice: number;
+}
+
 interface CartItem {
+  id: string; // unique key combining menuItemId + options
   menuItem: MenuItemDto;
   quantity: number;
   notes: string;
+  selectedVariants: Record<string, string>;
+  selectedAddOns: string[];
+  unitPrice: number;
+  optionsPrice: number;
 }
 
 export const GuestPortalScreen: React.FC = () => {
@@ -63,10 +78,17 @@ export const GuestPortalScreen: React.FC = () => {
   const [menuLoading, setMenuLoading] = useState<boolean>(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [vegOnly, setVegOnly] = useState<boolean>(false);
+  const [dietaryFilter, setDietaryFilter] = useState<'ALL' | 'VEG' | 'NON_VEG' | 'VEGAN'>('ALL');
 
-  // Cart
-  const [cart, setCart] = useState<Record<number, CartItem>>({});
+  // Customization Modal / Bottom Sheet
+  const [customizingItem, setCustomizingItem] = useState<MenuItemDto | null>(null);
+  const [modalVariants, setModalVariants] = useState<Record<string, string>>({});
+  const [modalAddOns, setModalAddOns] = useState<string[]>([]);
+  const [modalNotes, setModalNotes] = useState<string>('');
+  const [modalQuantity, setModalQuantity] = useState<number>(1);
+
+  // Cart State
+  const [cart, setCart] = useState<Record<string, CartItem>>({});
   const [cartDrawerOpen, setCartDrawerOpen] = useState<boolean>(false);
   const [contactPhone, setContactPhone] = useState<string>('');
   const [specialInstructions, setSpecialInstructions] = useState<string>('');
@@ -81,7 +103,7 @@ export const GuestPortalScreen: React.FC = () => {
   // 1. Resolve QR token on mount
   useEffect(() => {
     if (!token) {
-      setErrorMessage('No room QR token provided. Please scan the QR code in your room.');
+      setErrorMessage('No room QR token provided. Please scan the QR code located in your guest room.');
       setValidating(false);
       return;
     }
@@ -92,7 +114,6 @@ export const GuestPortalScreen: React.FC = () => {
       if (res.success && res.data && res.data.isValid) {
         setQrInfo(res.data);
         if (!res.data.requirePin) {
-          // Initialize session directly
           await startSession(token, null, res.data.guestName || undefined);
         }
       } else {
@@ -122,20 +143,18 @@ export const GuestPortalScreen: React.FC = () => {
         setPinError(res.message || 'Incorrect PIN code. Please check with the front desk.');
       }
     } catch (err: any) {
-      setPinError(err.message || 'Failed to authenticate session.');
+      setPinError(err.message || 'Failed to authenticate room session.');
     } finally {
       setPinSubmitting(false);
     }
   };
 
-  // Handle PIN form submission
   const handlePinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinInput.trim() || !token) return;
     startSession(token, pinInput.trim());
   };
 
-  // Load Menu
   const loadMenu = async (sessionToken: string) => {
     setMenuLoading(true);
     const res = await guestOrderApi.getGuestMenu(sessionToken);
@@ -160,7 +179,13 @@ export const GuestPortalScreen: React.FC = () => {
       if (selectedCategory !== 'ALL' && item.category !== selectedCategory) {
         return false;
       }
-      if (vegOnly && item.dietaryType !== 'VEG') {
+      if (dietaryFilter === 'VEG' && item.dietaryType !== 'VEG' && item.dietaryType !== 'VEGAN') {
+        return false;
+      }
+      if (dietaryFilter === 'NON_VEG' && item.dietaryType !== 'NON_VEG') {
+        return false;
+      }
+      if (dietaryFilter === 'VEGAN' && item.dietaryType !== 'VEGAN') {
         return false;
       }
       if (searchQuery.trim()) {
@@ -172,49 +197,147 @@ export const GuestPortalScreen: React.FC = () => {
       }
       return true;
     });
-  }, [menuItems, selectedCategory, vegOnly, searchQuery]);
+  }, [menuItems, selectedCategory, dietaryFilter, searchQuery]);
 
-  // Cart Management
-  const addToCart = (item: MenuItemDto) => {
+  // -------------------------------------------------------------
+  // CUSTOMIZATION MODAL / BOTTOM SHEET HANDLERS
+  // -------------------------------------------------------------
+  const handleOpenCustomize = (item: MenuItemDto) => {
+    setCustomizingItem(item);
+    setModalQuantity(1);
+    setModalNotes('');
+
+    // Pre-populate default variant selections
+    const defaultVariants: Record<string, string> = {};
+    if (item.variantsJson) {
+      try {
+        const groups: VariantGroup[] = JSON.parse(item.variantsJson);
+        groups.forEach((g) => {
+          if (g.options.length > 0) {
+            defaultVariants[g.name] = g.options[0].name;
+          }
+        });
+      } catch {}
+    }
+    setModalVariants(defaultVariants);
+    setModalAddOns([]);
+  };
+
+  // Compute calculated unit price for current customization in modal
+  const modalCalculatedUnitPrice = useMemo(() => {
+    if (!customizingItem) return 0;
+    let total = customizingItem.price;
+
+    // Variants price delta
+    if (customizingItem.variantsJson) {
+      try {
+        const groups: VariantGroup[] = JSON.parse(customizingItem.variantsJson);
+        groups.forEach((g) => {
+          const selectedOptionName = modalVariants[g.name];
+          const matchedOpt = g.options.find((o) => o.name === selectedOptionName);
+          if (matchedOpt) total += matchedOpt.price;
+        });
+      } catch {}
+    }
+
+    // Add-ons price
+    if (customizingItem.addOnsJson) {
+      try {
+        const addOnsList: AddOnOption[] = JSON.parse(customizingItem.addOnsJson);
+        addOnsList.forEach((ao) => {
+          if (modalAddOns.includes(ao.name)) {
+            total += ao.price;
+          }
+        });
+      } catch {}
+    }
+
+    return total;
+  }, [customizingItem, modalVariants, modalAddOns]);
+
+  const handleAddCustomizedToCart = () => {
+    if (!customizingItem) return;
+
+    const basePrice = customizingItem.price;
+    const optionsPrice = modalCalculatedUnitPrice - basePrice;
+
+    // Create unique key for item based on selected variants and add-ons
+    const variantKey = Object.entries(modalVariants)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}:${v}`)
+      .join('|');
+    const addOnKey = [...modalAddOns].sort().join(',');
+    const cartItemId = `${customizingItem.id}-${variantKey}-${addOnKey}`;
+
     setCart((prev) => {
-      const existing = prev[item.id];
-      const qty = existing ? existing.quantity + 1 : 1;
+      const existing = prev[cartItemId];
+      const newQty = existing ? existing.quantity + modalQuantity : modalQuantity;
+
       return {
         ...prev,
-        [item.id]: {
-          menuItem: item,
-          quantity: qty,
-          notes: existing?.notes || '',
+        [cartItemId]: {
+          id: cartItemId,
+          menuItem: customizingItem,
+          quantity: newQty,
+          notes: modalNotes.trim() || existing?.notes || '',
+          selectedVariants: { ...modalVariants },
+          selectedAddOns: [...modalAddOns],
+          unitPrice: modalCalculatedUnitPrice,
+          optionsPrice,
         },
       };
     });
-    toast.success(`Added ${item.itemName} to cart`);
+
+    toast.success(`Added ${customizingItem.itemName} to order`);
+    setCustomizingItem(null);
   };
 
-  const updateQuantity = (itemId: number, delta: number) => {
+  // Quick Add for items without options
+  const handleQuickAdd = (item: MenuItemDto) => {
+    const hasOptions =
+      (item.variantsJson && item.variantsJson.length > 5) ||
+      (item.addOnsJson && item.addOnsJson.length > 5);
+
+    if (hasOptions) {
+      handleOpenCustomize(item);
+      return;
+    }
+
+    const cartItemId = `${item.id}-standard`;
     setCart((prev) => {
-      const existing = prev[itemId];
+      const existing = prev[cartItemId];
+      const newQty = existing ? existing.quantity + 1 : 1;
+      return {
+        ...prev,
+        [cartItemId]: {
+          id: cartItemId,
+          menuItem: item,
+          quantity: newQty,
+          notes: existing?.notes || '',
+          selectedVariants: {},
+          selectedAddOns: [],
+          unitPrice: item.price,
+          optionsPrice: 0,
+        },
+      };
+    });
+
+    toast.success(`Added ${item.itemName} to order`);
+  };
+
+  const updateCartQuantity = (cartItemId: string, delta: number) => {
+    setCart((prev) => {
+      const existing = prev[cartItemId];
       if (!existing) return prev;
       const newQty = existing.quantity + delta;
       if (newQty <= 0) {
         const copy = { ...prev };
-        delete copy[itemId];
+        delete copy[cartItemId];
         return copy;
       }
       return {
         ...prev,
-        [itemId]: { ...existing, quantity: newQty },
-      };
-    });
-  };
-
-  const updateItemNotes = (itemId: number, notes: string) => {
-    setCart((prev) => {
-      const existing = prev[itemId];
-      if (!existing) return prev;
-      return {
-        ...prev,
-        [itemId]: { ...existing, notes },
+        [cartItemId]: { ...existing, quantity: newQty },
       };
     });
   };
@@ -223,8 +346,8 @@ export const GuestPortalScreen: React.FC = () => {
   const { cartItemsList, cartTotalCount, cartSubtotal, cartTax, cartGrandTotal } = useMemo(() => {
     const list = Object.values(cart);
     const count = list.reduce((sum, item) => sum + item.quantity, 0);
-    const subtotal = list.reduce((sum, item) => sum + item.menuItem.price * item.quantity, 0);
-    const tax = Math.round(subtotal * 0.05 * 100) / 100;
+    const subtotal = list.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    const tax = Math.round(subtotal * 0.05 * 100) / 100; // 5% F&B Tax
     const grandTotal = subtotal + tax;
     return {
       cartItemsList: list,
@@ -250,23 +373,34 @@ export const GuestPortalScreen: React.FC = () => {
         menuItemId: c.menuItem.id,
         quantity: c.quantity,
         notes: c.notes.trim() || undefined,
+        selectedVariantsJson:
+          Object.keys(c.selectedVariants).length > 0
+            ? JSON.stringify(c.selectedVariants)
+            : undefined,
+        selectedAddOnsJson:
+          c.selectedAddOns.length > 0 ? JSON.stringify(c.selectedAddOns) : undefined,
+        optionsPrice: c.optionsPrice,
       })),
     };
 
-    const res = await guestOrderApi.placeGuestOrder(orderPayload);
-    setPlacingOrder(false);
-
-    if (res.success && res.data) {
-      toast.success('Your order has been received by the kitchen!');
-      setCart({});
-      setCartDrawerOpen(false);
-      navigate(`/guest/order/${res.data.orderNumber}`);
-    } else {
-      toast.error(res.message || 'Failed to place order. Please try again.');
+    try {
+      const res = await guestOrderApi.placeGuestOrder(orderPayload);
+      if (res.success && res.data) {
+        toast.success('Your order has been received by the kitchen!');
+        setCart({});
+        setCartDrawerOpen(false);
+        navigate(`/guest/order/${res.data.orderNumber}`);
+      } else {
+        toast.error(res.message || 'Failed to place order. Please check availability.');
+      }
+    } catch {
+      toast.error('An error occurred while transmitting your order.');
+    } finally {
+      setPlacingOrder(false);
     }
   };
 
-  // Submit Service Request
+  // Submit Hotel Service Request
   const handleServiceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session || !serviceModal) return;
@@ -278,35 +412,43 @@ export const GuestPortalScreen: React.FC = () => {
       description: serviceDescription.trim() || undefined,
     };
 
-    const res = await guestOrderApi.requestService(payload);
-    setServiceSubmitting(false);
-
-    if (res.success && res.data) {
-      toast.success(`Request ${res.data.requestNumber} logged. Our team is on the way!`);
-      setServiceModal(null);
-      setServiceDescription('');
-    } else {
-      toast.error(res.message || 'Failed to submit service request.');
+    try {
+      const res = await guestOrderApi.createGuestServiceRequest(payload);
+      if (res.success) {
+        toast.success(`Request logged. Our team is on the way to Room ${session.roomNumber}!`);
+        setServiceModal(null);
+        setServiceDescription('');
+      } else {
+        toast.error(res.message || 'Failed to submit service request.');
+      }
+    } catch {
+      toast.error('Unable to send service request.');
+    } finally {
+      setServiceSubmitting(false);
     }
   };
 
-  // State: Loading / Validating
+  // -------------------------------------------------------------
+  // STATE: VALIDATING / LOADING
+  // -------------------------------------------------------------
   if (validating) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
-        <div className="h-12 w-12 rounded-full border-3 border-primary-500 border-t-transparent animate-spin mb-4" />
+      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+        <div className="h-12 w-12 rounded-full border-3 border-amber-600 border-t-transparent animate-spin mb-4" />
         <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">
-          Connecting to your room...
+          Connecting to your guest suite...
         </h2>
         <p className="text-xs text-slate-400 mt-1">Verifying room QR security token</p>
       </div>
     );
   }
 
-  // State: Error
+  // -------------------------------------------------------------
+  // STATE: ERROR / INVALID TOKEN
+  // -------------------------------------------------------------
   if (errorMessage || !qrInfo) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
         <div className="h-14 w-14 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center mb-4">
           <ShieldAlert className="h-7 w-7" />
         </div>
@@ -316,27 +458,29 @@ export const GuestPortalScreen: React.FC = () => {
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-xs">
           {errorMessage || 'The QR token could not be verified.'}
         </p>
-        <div className="mt-6 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-left max-w-xs w-full text-xs space-y-2">
+        <div className="mt-6 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-left max-w-xs w-full text-xs space-y-2 shadow-sm">
           <div className="font-semibold text-slate-700 dark:text-slate-300">
             Need in-room dining assistance?
           </div>
           <p className="text-slate-500">
-            Please dial <span className="font-bold font-mono">0</span> or <span className="font-bold font-mono">204</span> from your in-room telephone to reach the Front Desk or Room Service.
+            Please dial <span className="font-bold font-mono">0</span> or <span className="font-bold font-mono">204</span> from your room phone to reach Guest Services.
           </p>
         </div>
       </div>
     );
   }
 
-  // State: PIN Entry Required
+  // -------------------------------------------------------------
+  // STATE: PIN ENTRY REQUIRED
+  // -------------------------------------------------------------
   if (qrInfo.requirePin && !session) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6">
         <div className="max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl text-center">
-          <div className="h-12 w-12 rounded-xl bg-primary-100 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400 flex items-center justify-center mx-auto mb-3">
+          <div className="h-12 w-12 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto mb-3">
             <KeyRound className="h-6 w-6" />
           </div>
-          <span className="px-3 py-1 rounded-full bg-primary-50 dark:bg-primary-950/40 text-primary-600 text-xs font-bold uppercase tracking-wider">
+          <span className="px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-600 text-xs font-bold uppercase tracking-wider">
             Room {qrInfo.roomNumber}
           </span>
           <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-2">
@@ -356,7 +500,7 @@ export const GuestPortalScreen: React.FC = () => {
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
                 autoFocus
-                className="w-full text-center text-2xl tracking-widest font-mono py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className="w-full text-center text-2xl tracking-widest font-mono py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
               {pinError && (
                 <p className="text-xs text-rose-500 mt-1.5 font-medium">{pinError}</p>
@@ -366,213 +510,274 @@ export const GuestPortalScreen: React.FC = () => {
             <button
               type="submit"
               disabled={pinSubmitting || !pinInput.trim()}
-              className="w-full py-3 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white font-bold text-sm shadow-md transition"
+              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-sm shadow-md transition"
             >
               {pinSubmitting ? 'Verifying...' : 'Unlock Guest Menu'}
             </button>
           </form>
 
           <p className="text-[11px] text-slate-400 mt-4">
-            Forgot PIN? Dial 0 from your in-room telephone for support.
+            If you did not receive a PIN, please contact the Front Desk.
           </p>
         </div>
       </div>
     );
   }
 
-  // State: Active Guest Portal
+  // -------------------------------------------------------------
+  // STATE: ACTIVE RESPONSIVE GUEST PORTAL
+  // -------------------------------------------------------------
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white pb-24">
-      {/* Mobile-Centric Container */}
-      <div className="max-w-md mx-auto min-h-screen bg-white dark:bg-slate-900 shadow-xl border-x border-slate-200 dark:border-slate-800/80 flex flex-col">
-        {/* Top Header */}
-        <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 py-3">
-          <div className="flex items-center justify-between">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white flex flex-col pb-24 md:pb-12">
+      {/* Sticky Header with Luxury Hospitality Branding */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 lg:px-8 py-3">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
             <div>
-              <div className="flex items-center space-x-1.5 text-primary-600 dark:text-primary-400">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="text-[10px] font-extrabold uppercase tracking-widest">
-                  Grand Hotel & Resort
-                </span>
-              </div>
-              <h1 className="text-base font-extrabold text-slate-900 dark:text-white leading-tight">
-                In-Room Guest Portal
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-600 dark:text-amber-400 block">
+                Grand Hotel & Resort
+              </span>
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-tight">
+                Guest In-Room Service
               </h1>
             </div>
+          </div>
 
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="text-right">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-primary-600 text-white text-xs font-black shadow-xs tracking-wide">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-600 text-white text-xs font-black shadow-xs tracking-wide">
                 ROOM {session?.roomNumber || qrInfo.roomNumber}
               </span>
               {session?.guestDisplayName && (
-                <div className="text-[10px] font-medium text-slate-400 truncate max-w-[120px]">
+                <div className="text-[10px] font-medium text-slate-400 truncate max-w-[120px] sm:max-w-[160px]">
                   {session.guestDisplayName}
                 </div>
               )}
             </div>
-          </div>
 
-          {/* Navigation Pill Switch: Dining vs Room Services */}
-          <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl mt-3 text-xs font-semibold">
+            {/* Desktop Cart Button */}
+            {cartTotalCount > 0 && (
+              <button
+                onClick={() => setCartDrawerOpen(true)}
+                className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-md transition-all shrink-0"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>{cartTotalCount} items • ${cartGrandTotal.toFixed(2)}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation Switcher: Dining vs Hotel Services */}
+        <div className="max-w-7xl mx-auto mt-3">
+          <div className="flex bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl text-xs font-semibold max-w-md mx-auto sm:mx-0">
             <button
               onClick={() => setActiveTab('MENU')}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center space-x-1.5 transition ${
+              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition ${
                 activeTab === 'MENU'
-                  ? 'bg-white dark:bg-slate-900 text-primary-600 dark:text-primary-400 shadow-xs'
+                  ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <UtensilsCrossed className="h-3.5 w-3.5" />
+              <UtensilsCrossed className="w-3.5 h-3.5" />
               <span>In-Room Dining</span>
             </button>
             <button
               onClick={() => setActiveTab('SERVICES')}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center space-x-1.5 transition ${
+              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition ${
                 activeTab === 'SERVICES'
-                  ? 'bg-white dark:bg-slate-900 text-primary-600 dark:text-primary-400 shadow-xs'
+                  ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <BedDouble className="h-3.5 w-3.5" />
+              <BedDouble className="w-3.5 h-3.5" />
               <span>Hotel Services</span>
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        {/* TAB 1: IN-ROOM DINING MENU */}
+      {/* Main Content Body */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 space-y-4">
+        {/* TAB 1: IN-ROOM DINING */}
         {activeTab === 'MENU' && (
-          <div className="flex-1 p-4 space-y-4">
-            {/* Search & Dietary Toggle */}
-            <div className="space-y-2">
-              <div className="relative">
-                <Search className="h-4 w-4 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search dishes, drinks, desserts..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
+          <div className="space-y-4">
+            {/* Search, Filter & Category Navigation Bar */}
+            <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search dishes, chef specialties, desserts..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+
+                {/* Dietary Filter Buttons */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar shrink-0">
+                  {[
+                    { key: 'ALL', label: 'All' },
+                    { key: 'VEG', label: 'Veg' },
+                    { key: 'NON_VEG', label: 'Non-Veg' },
+                    { key: 'VEGAN', label: 'Vegan' },
+                  ].map((d) => (
+                    <button
+                      key={d.key}
+                      onClick={() => setDietaryFilter(d.key as any)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        dietaryFilter === d.key
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Category Pills & Veg Filter */}
-              <div className="flex items-center space-x-2 overflow-x-auto pb-1 no-scrollbar">
-                <button
-                  onClick={() => setVegOnly(!vegOnly)}
-                  className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border transition flex items-center space-x-1 ${
-                    vegOnly
-                      ? 'bg-emerald-500 text-white border-emerald-500'
-                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-                  <span>Veg Only</span>
-                </button>
-
+              {/* Horizontal Scrollable Category Pills */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-t border-slate-100 dark:border-slate-800/60 pt-2.5">
                 {categories.map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setSelectedCategory(cat)}
-                    className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold transition ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
                       selectedCategory === cat
-                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
-                    {cat}
+                    {cat === 'ALL' ? 'All Items' : cat}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Menu Items List */}
+            {/* Menu Products Grid */}
             {menuLoading ? (
-              <div className="py-12 text-center text-xs text-slate-400">
-                Loading culinary menu...
+              <div className="py-20 text-center text-xs text-slate-400">
+                <div className="w-8 h-8 rounded-full border-2 border-amber-600 border-t-transparent animate-spin mx-auto mb-2" />
+                Loading in-room culinary selections...
               </div>
             ) : filteredMenu.length === 0 ? (
-              <div className="py-12 text-center">
-                <p className="text-xs text-slate-400">No menu items match your search.</p>
+              <div className="py-20 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8">
+                <UtensilsCrossed className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
+                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                  No matching dishes found
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Try adjusting your search query or dietary filter.
+                </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
                 {filteredMenu.map((item) => {
-                  const inCart = cart[item.id];
-                  const isVeg = item.dietaryType === 'VEG';
+                  const hasCustomizations =
+                    (item.variantsJson && item.variantsJson.length > 5) ||
+                    (item.addOnsJson && item.addOnsJson.length > 5);
 
                   return (
                     <div
                       key={item.id}
-                      className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex justify-between items-start space-x-3 transition hover:border-primary-400"
+                      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between"
                     >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center space-x-1.5 mb-0.5">
-                          {/* Veg / Non-Veg Indicator */}
-                          <span
-                            className={`h-3 w-3 rounded-xs border flex items-center justify-center p-0.5 ${
-                              isVeg ? 'border-emerald-600' : 'border-rose-600'
-                            }`}
-                            title={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                isVeg ? 'bg-emerald-600' : 'bg-rose-600'
-                              }`}
-                            />
-                          </span>
-                          <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                            {item.itemName}
-                          </h3>
-                        </div>
-
-                        {item.description && (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed mb-1.5">
-                            {item.description}
-                          </p>
+                      {/* Product Image & Badges */}
+                      <div className="relative aspect-video sm:aspect-4/3 bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.itemName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-slate-300 dark:text-slate-700">
+                            <UtensilsCrossed className="w-8 h-8 mb-1" />
+                            <span className="text-[10px] uppercase font-bold tracking-wider">
+                              Artisanal Dish
+                            </span>
+                          </div>
                         )}
 
-                        <div className="flex items-center space-x-2 text-xs">
-                          <span className="font-extrabold text-slate-900 dark:text-white">
-                            ${item.price.toFixed(2)}
+                        {/* Top Badges */}
+                        <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold backdrop-blur-md shadow-xs ${
+                              item.dietaryType === 'VEG' || item.dietaryType === 'VEGAN'
+                                ? 'bg-emerald-500/90 text-white'
+                                : 'bg-rose-500/90 text-white'
+                            }`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                            {item.dietaryType}
                           </span>
-                          {item.preparationTimeMinutes > 0 && (
-                            <span className="text-[10px] text-slate-400 flex items-center space-x-0.5">
-                              <Clock className="h-2.5 w-2.5 mr-0.5" />
-                              {item.preparationTimeMinutes}m
+
+                          {item.isFeatured && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white shadow-xs">
+                              Chef's Choice
                             </span>
                           )}
                         </div>
+
+                        {/* Prep time badge */}
+                        <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white text-[10px] font-mono flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-amber-400" />
+                          <span>{item.preparationTimeMinutes} min</span>
+                        </div>
                       </div>
 
-                      {/* Quantity or Add Button */}
-                      <div className="shrink-0 flex items-center">
-                        {inCart ? (
-                          <div className="flex items-center space-x-1.5 bg-primary-50 dark:bg-primary-950/60 p-1 rounded-xl border border-primary-200 dark:border-primary-800">
-                            <button
-                              onClick={() => updateQuantity(item.id, -1)}
-                              className="h-6 w-6 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center shadow-xs text-xs"
-                            >
-                              <Minus className="h-3 w-3" />
-                            </button>
-                            <span className="w-5 text-center text-xs font-bold text-primary-700 dark:text-primary-300">
-                              {inCart.quantity}
+                      {/* Product Info */}
+                      <div className="p-3.5 flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">
+                              {item.itemName}
+                            </h3>
+                            <span className="font-extrabold text-sm text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                              ${item.price.toFixed(2)}
                             </span>
-                            <button
-                              onClick={() => updateQuantity(item.id, 1)}
-                              className="h-6 w-6 rounded-lg bg-primary-600 text-white flex items-center justify-center shadow-xs text-xs"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </button>
                           </div>
-                        ) : (
-                          <button
-                            onClick={() => addToCart(item)}
-                            className="px-3 py-1.5 rounded-xl bg-primary-50 dark:bg-primary-950/60 hover:bg-primary-100 dark:hover:bg-primary-900/60 text-primary-700 dark:text-primary-300 border border-primary-200 dark:border-primary-800 text-xs font-bold transition flex items-center space-x-1"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Add</span>
-                          </button>
-                        )}
+
+                          {item.description && (
+                            <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mt-1 leading-relaxed">
+                              {item.description}
+                            </p>
+                          )}
+
+                          {item.allergens && (
+                            <div className="mt-2 text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                              <Info className="w-3 h-3 shrink-0" />
+                              <span className="truncate">Contains: {item.allergens}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Bottom Actions */}
+                        <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                          {hasCustomizations ? (
+                            <button
+                              onClick={() => handleOpenCustomize(item)}
+                              className="w-full py-2 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-bold border border-amber-500/20 flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <span>Customize</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleQuickAdd(item)}
+                              className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add to Order</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -582,379 +787,488 @@ export const GuestPortalScreen: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 2: HOTEL & ROOM SERVICES */}
+        {/* TAB 2: HOTEL SERVICES */}
         {activeTab === 'SERVICES' && (
-          <div className="flex-1 p-4 space-y-4">
-            <div className="p-3 bg-primary-50 dark:bg-primary-950/40 rounded-2xl border border-primary-100 dark:border-primary-900 text-xs text-primary-900 dark:text-primary-200 space-y-1">
-              <span className="font-bold flex items-center space-x-1">
-                <Sparkles className="h-3.5 w-3.5 text-primary-600" />
-                <span>Instant In-Room Service Requests</span>
-              </span>
-              <p className="text-[11px] text-primary-700 dark:text-primary-300">
-                Select any amenity or service below. Our concierge and housekeeping teams will be dispatched to Room {session?.roomNumber}.
-              </p>
+          <div className="space-y-4">
+            <div className="bg-amber-600 text-white p-5 rounded-3xl shadow-lg flex items-center justify-between">
+              <div>
+                <h3 className="font-serif font-extrabold text-lg">Suite & In-Room Amenities</h3>
+                <p className="text-xs text-amber-100 mt-1 max-w-md">
+                  Request extra linens, housekeeping, baggage assistance, or maintenance dispatched directly to Room {session?.roomNumber || qrInfo.roomNumber}.
+                </p>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                <BedDouble className="w-6 h-6" />
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                onClick={() =>
-                  setServiceModal({
-                    type: 'EXTRA_TOWELS',
-                    title: 'Fresh Towels & Bathrobe',
-                    dept: 'Housekeeping',
-                  })
-                }
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left hover:border-primary-500 transition shadow-xs space-y-1.5"
-              >
-                <div className="h-8 w-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div className="font-bold text-xs text-slate-900 dark:text-white">
-                  Extra Towels
-                </div>
-                <div className="text-[10px] text-slate-400">Bath & face towels</div>
-              </button>
-
-              <button
-                onClick={() =>
-                  setServiceModal({
-                    type: 'BOTTLED_WATER',
-                    title: 'Mineral Water & Glasses',
-                    dept: 'Room Service',
-                  })
-                }
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left hover:border-primary-500 transition shadow-xs space-y-1.5"
-              >
-                <div className="h-8 w-8 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 text-cyan-600 flex items-center justify-center">
-                  <Droplet className="h-4 w-4" />
-                </div>
-                <div className="font-bold text-xs text-slate-900 dark:text-white">
-                  Mineral Water
-                </div>
-                <div className="text-[10px] text-slate-400">Complimentary bottles</div>
-              </button>
-
-              <button
-                onClick={() =>
-                  setServiceModal({
-                    type: 'ROOM_CLEANING',
-                    title: 'Tidy & Make Up Room',
-                    dept: 'Housekeeping',
-                  })
-                }
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left hover:border-primary-500 transition shadow-xs space-y-1.5"
-              >
-                <div className="h-8 w-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
-                  <BedDouble className="h-4 w-4" />
-                </div>
-                <div className="font-bold text-xs text-slate-900 dark:text-white">
-                  Room Cleaning
-                </div>
-                <div className="text-[10px] text-slate-400">Turn-down / refresh</div>
-              </button>
-
-              <button
-                onClick={() =>
-                  setServiceModal({
-                    type: 'MAINTENANCE_ISSUE',
-                    title: 'AC / TV / Room Assistance',
-                    dept: 'Maintenance',
-                  })
-                }
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left hover:border-primary-500 transition shadow-xs space-y-1.5"
-              >
-                <div className="h-8 w-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center">
-                  <Wrench className="h-4 w-4" />
-                </div>
-                <div className="font-bold text-xs text-slate-900 dark:text-white">
-                  Maintenance
-                </div>
-                <div className="text-[10px] text-slate-400">AC, TV, plumbing issue</div>
-              </button>
-
-              <button
-                onClick={() =>
-                  setServiceModal({
-                    type: 'BELLBOY_LUGGAGE',
-                    title: 'Luggage / Bellboy Help',
-                    dept: 'Front Desk',
-                  })
-                }
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left hover:border-primary-500 transition shadow-xs space-y-1.5 col-span-2"
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="h-8 w-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 flex items-center justify-center shrink-0">
-                    <Luggage className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <div className="font-bold text-xs text-slate-900 dark:text-white">
-                      Luggage Assistance & Bellboy
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {[
+                { type: 'TOWELS', title: 'Fresh Towels & Linens', desc: 'Extra bath sheets, hand towels, or bathrobes', icon: Sparkles },
+                { type: 'CLEANING', title: 'Room Refresh / Cleaning', desc: 'Full housekeeping service or turndown', icon: BedDouble },
+                { type: 'LUGGAGE', title: 'Luggage & Bellhop Assistance', desc: 'Assistance with bags for arrival or departure', icon: Luggage },
+                { type: 'MAINTENANCE', title: 'Engineering & Maintenance', desc: 'AC adjustment, lighting, or technical check', icon: Wrench },
+                { type: 'WATER', title: 'Mineral Water & Refreshments', desc: 'Sparkling or still water bottles', icon: Droplet },
+                { type: 'OTHER', title: 'Special Concierge Request', desc: 'Any other personalized assistance', icon: Phone },
+              ].map((svc) => {
+                const Icon = svc.icon;
+                return (
+                  <button
+                    key={svc.type}
+                    onClick={() => setServiceModal({ type: svc.type, title: svc.title, dept: 'Housekeeping' })}
+                    className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-left hover:border-amber-500 transition-all flex items-start gap-3.5 shadow-xs"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <Icon className="w-5 h-5" />
                     </div>
-                    <div className="text-[10px] text-slate-400">
-                      Assistance with check-in/out bags
+                    <div>
+                      <h4 className="font-bold text-xs text-slate-900 dark:text-white">{svc.title}</h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">{svc.desc}</p>
                     </div>
-                  </div>
-                </div>
-              </button>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
+      </main>
 
-        {/* FLOATING CART BAR (If items added) */}
-        {cartTotalCount > 0 && activeTab === 'MENU' && (
-          <div className="fixed bottom-4 left-4 right-4 max-w-md mx-auto z-40">
+      {/* ------------------------------------------------------------- */}
+      {/* FLOATING MOBILE CART BAR (Visible when cart has items) */}
+      {/* ------------------------------------------------------------- */}
+      {cartTotalCount > 0 && (
+        <div className="fixed bottom-0 inset-x-0 z-40 p-3 sm:hidden bg-gradient-to-t from-slate-900/40 via-slate-900/20 to-transparent pointer-events-none">
+          <div className="pointer-events-auto max-w-md mx-auto">
             <button
               onClick={() => setCartDrawerOpen(true)}
-              className="w-full bg-slate-900 dark:bg-primary-600 text-white p-3.5 rounded-2xl shadow-2xl flex items-center justify-between transition transform active:scale-98"
+              className="w-full p-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-2xl flex items-center justify-between transition-transform active:scale-[0.98]"
             >
-              <div className="flex items-center space-x-2 text-xs font-bold">
-                <span className="h-6 w-6 rounded-full bg-white/20 flex items-center justify-center text-[11px]">
-                  {cartTotalCount}
-                </span>
-                <span>View Order Cart</span>
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center">
+                  <ShoppingBag className="w-4 h-4" />
+                </div>
+                <span>{cartTotalCount} items • ${cartGrandTotal.toFixed(2)}</span>
               </div>
-              <div className="flex items-center space-x-1.5 text-xs font-black">
-                <span>${cartGrandTotal.toFixed(2)}</span>
-                <ChevronRight className="h-4 w-4" />
-              </div>
+              <span className="flex items-center gap-1 text-amber-100">
+                <span>View Order</span>
+                <ArrowRight className="w-4 h-4" />
+              </span>
             </button>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* CART & CHECKOUT DRAWER / MODAL */}
-        {cartDrawerOpen && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4">
-            <div className="bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-md w-full max-h-[85vh] flex flex-col overflow-hidden">
-              {/* Drawer Header */}
-              <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Your In-Room Order
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Delivering to Room {session?.roomNumber}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setCartDrawerOpen(false)}
-                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-600"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+      {/* ------------------------------------------------------------- */}
+      {/* RESPONSIVE ITEM CUSTOMIZATION MODAL / BOTTOM SHEET */}
+      {/* ------------------------------------------------------------- */}
+      {customizingItem && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+          <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90vh]">
+            {/* Grab bar on mobile */}
+            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto my-2.5 sm:hidden" />
 
-              {/* Items List */}
-              <div className="p-4 overflow-y-auto flex-1 space-y-3">
-                {cartItemsList.map((item) => (
-                  <div
-                    key={item.menuItem.id}
-                    className="p-3 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-xs space-y-2"
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          {item.menuItem.itemName}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          ${item.menuItem.price.toFixed(2)} each
-                        </div>
-                      </div>
-                      <div className="font-extrabold text-slate-900 dark:text-white">
-                        ${(item.menuItem.price * item.quantity).toFixed(2)}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      {/* Quantity adjustment */}
-                      <div className="flex items-center space-x-2">
-                        <button
-                          onClick={() => updateQuantity(item.menuItem.id, -1)}
-                          className="h-6 w-6 rounded-md bg-white dark:bg-slate-700 flex items-center justify-center border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="font-bold text-xs">{item.quantity}</span>
-                        <button
-                          onClick={() => updateQuantity(item.menuItem.id, 1)}
-                          className="h-6 w-6 rounded-md bg-white dark:bg-slate-700 flex items-center justify-center border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-
-                      {/* Custom note */}
-                      <input
-                        type="text"
-                        placeholder="Add prep notes (e.g. less salt)..."
-                        value={item.notes}
-                        onChange={(e) => updateItemNotes(item.menuItem.id, e.target.value)}
-                        className="text-[11px] px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 w-44"
-                      />
-                    </div>
-                  </div>
-                ))}
-
-                {/* Bill Breakdown */}
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-xs space-y-1.5">
-                  <div className="flex justify-between text-slate-500">
-                    <span>Subtotal</span>
-                    <span>${cartSubtotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-500">
-                    <span>F&B Tax & Service (5%)</span>
-                    <span>${cartTax.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white pt-1.5 border-t border-slate-200 dark:border-slate-700">
-                    <span>Total Amount</span>
-                    <span>${cartGrandTotal.toFixed(2)}</span>
-                  </div>
-                </div>
-
-                {/* Additional Instructions */}
-                <div className="space-y-3 pt-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Phone Number (Optional, for SMS/Call alerts)
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="+1 (555) 000-0000"
-                      value={contactPhone}
-                      onChange={(e) => setContactPhone(e.target.value)}
-                      className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Delivery Instructions
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Ring bell twice, leave outside door, etc."
-                      value={specialInstructions}
-                      onChange={(e) => setSpecialInstructions(e.target.value)}
-                      className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  {/* Payment Method Selection */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Payment Settlement Method
-                    </label>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('CHARGE_TO_ROOM')}
-                        className={`p-2.5 rounded-xl border text-left transition ${
-                          paymentMethod === 'CHARGE_TO_ROOM'
-                            ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/60 text-primary-700 dark:text-primary-300 font-bold'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        <div className="text-[11px]">Charge to Room</div>
-                        <div className="text-[9px] text-slate-400 mt-0.5">
-                          Post to room folio
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('PAY_ON_DELIVERY')}
-                        className={`p-2.5 rounded-xl border text-left transition ${
-                          paymentMethod === 'PAY_ON_DELIVERY'
-                            ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/60 text-primary-700 dark:text-primary-300 font-bold'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        <div className="text-[11px]">Pay on Delivery</div>
-                        <div className="text-[9px] text-slate-400 mt-0.5">
-                          Cash / Card to runner
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Drawer Footer Action */}
-              <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
-                <button
-                  onClick={handlePlaceOrder}
-                  disabled={placingOrder}
-                  className="w-full py-3.5 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-extrabold text-sm shadow-xl flex items-center justify-center space-x-2 disabled:opacity-50 transition"
-                >
-                  <Send className="h-4 w-4" />
-                  <span>
-                    {placingOrder
-                      ? 'Submitting to Kitchen...'
-                      : `Place Order • $${cartGrandTotal.toFixed(2)}`}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* SERVICE REQUEST MODAL */}
-        {serviceModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-            <form
-              onSubmit={handleServiceSubmit}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4"
-            >
-              <div className="flex justify-between items-start">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-primary-600">
-                    {serviceModal.dept} Request
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                    {serviceModal.title}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setServiceModal(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
+            {/* Modal Header */}
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Specific Requests or Notes (Optional)
+                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                  Customize: {customizingItem.itemName}
+                </h3>
+                <span className="text-xs text-amber-600 font-bold">
+                  Base: ${customizingItem.price.toFixed(2)}
+                </span>
+              </div>
+              <button
+                onClick={() => setCustomizingItem(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Scrollable Customization Content */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+              {/* Variants Section */}
+              {customizingItem.variantsJson && (() => {
+                try {
+                  const groups: VariantGroup[] = JSON.parse(customizingItem.variantsJson);
+                  return groups.map((group) => (
+                    <div key={group.name} className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {group.name}
+                        </span>
+                        {group.required && (
+                          <span className="text-[10px] text-amber-600 font-semibold uppercase">
+                            Required
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {group.options.map((opt) => {
+                          const isSelected = modalVariants[group.name] === opt.name;
+                          return (
+                            <button
+                              key={opt.name}
+                              type="button"
+                              onClick={() =>
+                                setModalVariants((prev) => ({ ...prev, [group.name]: opt.name }))
+                              }
+                              className={`p-2.5 rounded-xl border flex items-center justify-between text-left transition ${
+                                isSelected
+                                  ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                                  : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                                    isSelected
+                                      ? 'border-amber-600 bg-amber-600 text-white'
+                                      : 'border-slate-400'
+                                  }`}
+                                >
+                                  {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                </div>
+                                <span className="font-medium">{opt.name}</span>
+                              </div>
+                              <span className="font-mono text-xs">
+                                {opt.price > 0 ? `+$${opt.price.toFixed(2)}` : 'Included'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ));
+                } catch {
+                  return null;
+                }
+              })()}
+
+              {/* Add-ons Section */}
+              {customizingItem.addOnsJson && (() => {
+                try {
+                  const addOns: AddOnOption[] = JSON.parse(customizingItem.addOnsJson);
+                  if (addOns.length === 0) return null;
+                  return (
+                    <div className="space-y-2">
+                      <span className="font-bold text-slate-900 dark:text-white block">
+                        Optional Add-ons & Accompaniments
+                      </span>
+                      <div className="grid grid-cols-1 gap-2">
+                        {addOns.map((ao) => {
+                          const isChecked = modalAddOns.includes(ao.name);
+                          return (
+                            <button
+                              key={ao.name}
+                              type="button"
+                              onClick={() =>
+                                setModalAddOns((prev) =>
+                                  isChecked
+                                    ? prev.filter((n) => n !== ao.name)
+                                    : [...prev, ao.name]
+                                )
+                              }
+                              className={`p-2.5 rounded-xl border flex items-center justify-between text-left transition ${
+                                isChecked
+                                  ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                                  : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <div
+                                  className={`w-4 h-4 rounded-md border flex items-center justify-center ${
+                                    isChecked
+                                      ? 'border-amber-600 bg-amber-600 text-white'
+                                      : 'border-slate-400'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                                </div>
+                                <span className="font-medium">{ao.name}</span>
+                              </div>
+                              <span className="font-mono text-xs font-semibold">
+                                +${ao.price.toFixed(2)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                } catch {
+                  return null;
+                }
+              })()}
+
+              {/* Special Instructions Note */}
+              <div className="space-y-1.5">
+                <label className="font-bold text-slate-900 dark:text-white block">
+                  Cooking Notes or Dietary Requests
                 </label>
                 <textarea
-                  rows={3}
-                  placeholder="e.g. Please bring 2 extra bath sheets, or notify before knocking..."
-                  value={serviceDescription}
-                  onChange={(e) => setServiceDescription(e.target.value)}
-                  className="w-full text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  rows={2}
+                  value={modalNotes}
+                  onChange={(e) => setModalNotes(e.target.value)}
+                  placeholder="e.g. Dressing on the side, no cilantro, extra hot..."
+                  className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
                 />
               </div>
 
-              <div className="flex space-x-2">
+              {/* Quantity Picker */}
+              <div className="flex items-center justify-between pt-2">
+                <span className="font-bold text-slate-900 dark:text-white">Quantity</span>
+                <div className="flex items-center gap-3 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setModalQuantity((q) => Math.max(1, q - 1))}
+                    className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 flex items-center justify-center font-bold text-slate-700 dark:text-slate-300 shadow-xs"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="font-bold text-sm min-w-5 text-center">
+                    {modalQuantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setModalQuantity((q) => q + 1)}
+                    className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 flex items-center justify-center font-bold text-slate-700 dark:text-slate-300 shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Bottom CTA */}
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 shrink-0">
+              <button
+                type="button"
+                onClick={handleAddCustomizedToCart}
+                className="w-full py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-md flex items-center justify-between transition-colors"
+              >
+                <span>Add to In-Room Order</span>
+                <span className="font-mono text-sm">
+                  ${(modalCalculatedUnitPrice * modalQuantity).toFixed(2)}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* RESPONSIVE CART & CHECKOUT SLIDE-OVER DRAWER */}
+      {/* ------------------------------------------------------------- */}
+      {cartDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 h-full shadow-2xl flex flex-col border-l border-slate-200 dark:border-slate-800">
+            {/* Drawer Header */}
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <ShoppingBag className="w-5 h-5 text-amber-600" />
+                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                  Room {session?.roomNumber || qrInfo.roomNumber} Tray
+                </h3>
+              </div>
+              <button
+                onClick={() => setCartDrawerOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Cart Items List */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 divide-y divide-slate-100 dark:divide-slate-800">
+              {cartItemsList.length === 0 ? (
+                <div className="py-16 text-center text-xs text-slate-400">
+                  <ShoppingBag className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-700 mb-2" />
+                  Your in-room ordering tray is empty.
+                </div>
+              ) : (
+                cartItemsList.map((item) => (
+                  <div key={item.id} className="pt-3 first:pt-0 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h4 className="font-bold text-slate-900 dark:text-white">
+                          {item.menuItem.itemName}
+                        </h4>
+                        <span className="font-mono text-amber-600 font-semibold text-xs">
+                          ${item.unitPrice.toFixed(2)} each
+                        </span>
+                      </div>
+
+                      {/* Quantity Controls */}
+                      <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg shrink-0">
+                        <button
+                          onClick={() => updateCartQuantity(item.id, -1)}
+                          className="w-6 h-6 rounded bg-white dark:bg-slate-900 flex items-center justify-center font-bold"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-bold text-xs min-w-4 text-center">
+                          {item.quantity}
+                        </span>
+                        <button
+                          onClick={() => updateCartQuantity(item.id, 1)}
+                          className="w-6 h-6 rounded bg-white dark:bg-slate-900 flex items-center justify-center font-bold"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Breakdown of chosen customizations */}
+                    {Object.keys(item.selectedVariants).length > 0 && (
+                      <div className="text-[10px] text-slate-500">
+                        {Object.entries(item.selectedVariants).map(([g, o]) => (
+                          <span key={g} className="mr-2">
+                            • {g}: <strong className="text-slate-700 dark:text-slate-300">{o}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {item.selectedAddOns.length > 0 && (
+                      <div className="text-[10px] text-slate-500">
+                        Add-ons: <strong className="text-slate-700 dark:text-slate-300">{item.selectedAddOns.join(', ')}</strong>
+                      </div>
+                    )}
+
+                    {item.notes && (
+                      <div className="text-[10px] text-slate-400 italic">
+                        Note: "{item.notes}"
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Checkout & Bill Summary */}
+            {cartItemsList.length > 0 && (
+              <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3 shrink-0 text-xs">
+                {/* Special Instructions & Phone */}
+                <div className="space-y-2">
+                  <input
+                    type="tel"
+                    placeholder="Delivery Phone / Mobile (Optional)"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Delivery note (e.g. Leave at door, do not ring)"
+                    value={specialInstructions}
+                    onChange={(e) => setSpecialInstructions(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                {/* Payment Selection */}
+                <div className="space-y-1">
+                  <span className="font-bold text-[11px] text-slate-700 dark:text-slate-300 block">
+                    Payment Method
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('CHARGE_TO_ROOM')}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-bold text-center transition ${
+                        paymentMethod === 'CHARGE_TO_ROOM'
+                          ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Room Bill (Folio)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('PAY_ON_DELIVERY')}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-bold text-center transition ${
+                        paymentMethod === 'PAY_ON_DELIVERY'
+                          ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Pay on Delivery
+                    </button>
+                  </div>
+                </div>
+
+                {/* Pricing Summary */}
+                <div className="space-y-1 pt-1 text-[11px] border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex justify-between text-slate-500">
+                    <span>Subtotal</span>
+                    <span className="font-mono">${cartSubtotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span>In-Room Dining Tax (5%)</span>
+                    <span className="font-mono">${cartTax.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between font-extrabold text-xs text-slate-900 dark:text-white pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <span>Total Bill</span>
+                    <span className="font-mono text-amber-600 text-sm">
+                      ${cartGrandTotal.toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setServiceModal(null)}
-                  className="w-1/2 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                  disabled={placingOrder}
+                  onClick={handlePlaceOrder}
+                  className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-md transition-colors flex items-center justify-center gap-2"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={serviceSubmitting}
-                  className="w-1/2 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-xs font-bold text-white shadow-md transition disabled:opacity-50"
-                >
-                  {serviceSubmitting ? 'Sending...' : 'Confirm Request'}
+                  {placingOrder ? 'Sending to Kitchen...' : `Confirm Order • $${cartGrandTotal.toFixed(2)}`}
                 </button>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* SERVICE REQUEST MODAL */}
+      {/* ------------------------------------------------------------- */}
+      {serviceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-3xl p-5 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                {serviceModal.title}
+              </h3>
+              <button
+                onClick={() => setServiceModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleServiceSubmit} className="space-y-3">
+              <textarea
+                rows={3}
+                required
+                value={serviceDescription}
+                onChange={(e) => setServiceDescription(e.target.value)}
+                placeholder="Any specific requests or timing instructions..."
+                className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
+
+              <button
+                type="submit"
+                disabled={serviceSubmitting}
+                className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs shadow-xs"
+              >
+                {serviceSubmitting ? 'Sending Request...' : 'Send to Hotel Team'}
+              </button>
             </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

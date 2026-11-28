@@ -49,7 +49,7 @@ import { HousekeepingTasksScreen } from '@/features/housekeeping/screens/Houseke
 import { LinenLaundryScreen } from '@/features/housekeeping/screens/LinenLaundryScreen';
 import { LivePosTerminalScreen } from '@/features/restaurant/screens/LivePosTerminalScreen';
 import { TableManagementScreen } from '@/features/restaurant/screens/TableManagementScreen';
-import { MenuItemsScreen } from '@/features/restaurant/screens/MenuItemsScreen';
+import { MenuManagementScreen } from '@/features/restaurant/screens/MenuManagementScreen';
 import { RoomQrManagementScreen } from '@/features/restaurant/screens/RoomQrManagementScreen';
 import { RoomOrdersScreen } from '@/features/restaurant/screens/RoomOrdersScreen';
 import { KitchenKdsScreen } from '@/features/kitchen/screens/KitchenKdsScreen';
@@ -140,7 +140,8 @@ export const AppRoutes: React.FC = () => {
           <Route path="/restaurant" element={<Navigate to="/restaurant/pos" replace />} />
           <Route path="/restaurant/pos" element={<LivePosTerminalScreen />} />
           <Route path="/restaurant/tables" element={<TableManagementScreen />} />
-          <Route path="/restaurant/items" element={<MenuItemsScreen />} />
+          <Route path="/restaurant/items" element={<MenuManagementScreen />} />
+          <Route path="/restaurant/menus" element={<MenuManagementScreen />} />
           <Route path="/restaurant/room-orders" element={<RoomOrdersScreen />} />
           <Route path="/restaurant/qr" element={<RoomQrManagementScreen />} />
 

@@ -147,8 +147,8 @@ const DEFAULT_MENUS: NavigationMenuDto[] = [
     children: [
       { id: 61, code: 'POS_ORDER', title: 'Live POS Terminal', path: '/restaurant/pos', displayOrder: 1, module: 'Restaurant', children: [] },
       { id: 62, code: 'POS_TABLES', title: 'Table Management', path: '/restaurant/tables', displayOrder: 2, module: 'Restaurant', children: [] },
-      { id: 63, code: 'POS_ITEMS', title: 'Menu Items & Pricing', path: '/restaurant/items', displayOrder: 3, module: 'Restaurant', children: [] },
-      { id: 64, code: 'POS_ROOM_ORDERS', title: 'Room Orders', path: '/restaurant/room-orders', displayOrder: 4, module: 'Restaurant', children: [] },
+      { id: 63, code: 'POS_ITEMS', title: 'Menu Management', path: '/restaurant/menus', displayOrder: 3, module: 'Restaurant', children: [] },
+      { id: 64, code: 'POS_ROOM_ORDERS', title: 'In-Room Orders', path: '/restaurant/room-orders', displayOrder: 4, module: 'Restaurant', children: [] },
       { id: 65, code: 'POS_ROOM_QR', title: 'Room QR Management', path: '/restaurant/qr', displayOrder: 5, module: 'Restaurant', children: [] },
     ],
   },

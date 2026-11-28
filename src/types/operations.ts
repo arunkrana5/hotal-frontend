@@ -121,6 +121,19 @@ export interface MenuItemDto {
   dietaryType: string;
   isAvailable: boolean;
   imageUrl?: string;
+  menuId?: number | null;
+  menuName?: string | null;
+  menuCategoryId?: number | null;
+  categoryName?: string | null;
+  isGuestVisible?: boolean;
+  isFeatured?: boolean;
+  displayOrder?: number;
+  taxPercent?: number;
+  status?: string;
+  allergens?: string | null;
+  variantsJson?: string | null;
+  addOnsJson?: string | null;
+  applicableOutlets?: string | null;
 }
 
 export interface CreateMenuItemRequest {
