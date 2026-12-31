@@ -75,7 +75,7 @@ export const GuestOrderTrackScreen: React.FC = () => {
 
   if (loading && !order) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+      <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
         <div className="w-10 h-10 border-3 border-amber-600 border-t-transparent animate-spin rounded-full mb-3" />
         <p className="text-xs text-slate-500">Retrieving live room order status...</p>
       </div>
@@ -84,7 +84,7 @@ export const GuestOrderTrackScreen: React.FC = () => {
 
   if (errorMsg || !order) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+      <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
         <AlertCircle className="w-10 h-10 text-rose-500 mb-2" />
         <h2 className="text-base font-bold text-slate-900 dark:text-white">
           Order Not Found
@@ -101,8 +101,8 @@ export const GuestOrderTrackScreen: React.FC = () => {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white p-3 sm:p-6 lg:p-8 flex flex-col items-center justify-center">
-      <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+    <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white px-3 pt-3 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:p-6 lg:p-8 flex flex-col items-center">
+      <div className="my-auto w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden shrink-0">
         {/* Top Header */}
         <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">

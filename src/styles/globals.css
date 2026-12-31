@@ -112,6 +112,16 @@
   background: rgba(255, 255, 255, 0.28);
 }
 
+/* Hide scrollbars cleanly while keeping touch & wheel scroll active */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Standard Action Buttons - scoped to .btn or button.btn, never polluting cards or tiles */
 .btn,
 button.btn,

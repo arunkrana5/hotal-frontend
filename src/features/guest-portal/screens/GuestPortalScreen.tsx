@@ -433,7 +433,7 @@ export const GuestPortalScreen: React.FC = () => {
   // -------------------------------------------------------------
   if (validating) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+      <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
         <div className="h-12 w-12 rounded-full border-3 border-amber-600 border-t-transparent animate-spin mb-4" />
         <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">
           Connecting to your guest suite...
@@ -448,7 +448,7 @@ export const GuestPortalScreen: React.FC = () => {
   // -------------------------------------------------------------
   if (errorMessage || !qrInfo) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+      <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
         <div className="h-14 w-14 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center mb-4">
           <ShieldAlert className="h-7 w-7" />
         </div>
@@ -475,8 +475,8 @@ export const GuestPortalScreen: React.FC = () => {
   // -------------------------------------------------------------
   if (qrInfo.requirePin && !session) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6">
-        <div className="max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl text-center">
+      <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-50 dark:bg-slate-950 flex flex-col items-center p-6">
+        <div className="my-auto max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl text-center">
           <div className="h-12 w-12 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto mb-3">
             <KeyRound className="h-6 w-6" />
           </div>
@@ -527,8 +527,14 @@ export const GuestPortalScreen: React.FC = () => {
   // -------------------------------------------------------------
   // STATE: ACTIVE RESPONSIVE GUEST PORTAL
   // -------------------------------------------------------------
+  const isOverlayOpen = Boolean(customizingItem || cartDrawerOpen || serviceModal);
+
   return (
-    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white flex flex-col pb-24 md:pb-12">
+    <div
+      className={`h-[100dvh] w-full overflow-x-hidden overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white ${
+        isOverlayOpen ? 'overflow-y-hidden' : 'overflow-y-auto'
+      }`}
+    >
       {/* Sticky Header with Luxury Hospitality Branding */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 lg:px-8 py-3">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
@@ -601,7 +607,7 @@ export const GuestPortalScreen: React.FC = () => {
       </header>
 
       {/* Main Content Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 space-y-4">
+      <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-12 space-y-4">
         {/* TAB 1: IN-ROOM DINING */}
         {activeTab === 'MENU' && (
           <div className="space-y-4">
@@ -630,7 +636,7 @@ export const GuestPortalScreen: React.FC = () => {
                     <button
                       key={d.key}
                       onClick={() => setDietaryFilter(d.key as any)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                         dietaryFilter === d.key
                           ? 'bg-amber-600 text-white shadow-xs'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -837,7 +843,7 @@ export const GuestPortalScreen: React.FC = () => {
       {/* FLOATING MOBILE CART BAR (Visible when cart has items) */}
       {/* ------------------------------------------------------------- */}
       {cartTotalCount > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 p-3 sm:hidden bg-gradient-to-t from-slate-900/40 via-slate-900/20 to-transparent pointer-events-none">
+        <div className="fixed bottom-0 inset-x-0 z-40 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:hidden bg-gradient-to-t from-slate-900/40 via-slate-900/20 to-transparent pointer-events-none">
           <div className="pointer-events-auto max-w-md mx-auto">
             <button
               onClick={() => setCartDrawerOpen(true)}
@@ -863,7 +869,7 @@ export const GuestPortalScreen: React.FC = () => {
       {/* ------------------------------------------------------------- */}
       {customizingItem && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
-          <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90vh]">
+          <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90dvh]">
             {/* Grab bar on mobile */}
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto my-2.5 sm:hidden" />
 
@@ -886,7 +892,7 @@ export const GuestPortalScreen: React.FC = () => {
             </div>
 
             {/* Scrollable Customization Content */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-4 space-y-4 text-xs">
               {/* Variants Section */}
               {customizingItem.variantsJson && (() => {
                 try {
@@ -1041,7 +1047,7 @@ export const GuestPortalScreen: React.FC = () => {
             </div>
 
             {/* Modal Bottom CTA */}
-            <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 shrink-0">
+            <div className="px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 shrink-0">
               <button
                 type="button"
                 onClick={handleAddCustomizedToCart}
@@ -1080,7 +1086,7 @@ export const GuestPortalScreen: React.FC = () => {
             </div>
 
             {/* Cart Items List */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-4 space-y-3 divide-y divide-slate-100 dark:divide-slate-800">
               {cartItemsList.length === 0 ? (
                 <div className="py-16 text-center text-xs text-slate-400">
                   <ShoppingBag className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-700 mb-2" />
@@ -1148,7 +1154,7 @@ export const GuestPortalScreen: React.FC = () => {
 
             {/* Checkout & Bill Summary */}
             {cartItemsList.length > 0 && (
-              <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3 shrink-0 text-xs">
+              <div className="px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3 shrink-0 text-xs">
                 {/* Special Instructions & Phone */}
                 <div className="space-y-2">
                   <input
